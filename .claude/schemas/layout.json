@@ -20,6 +20,9 @@
     "kpis",
     "cves",
     "artex",
+    "bin",
+    "src",
+    "test",
     "node_modules",
     ".git"
   ],
@@ -442,6 +445,18 @@
     {
       "glob": "**/.gitkeep",
       "format": "empty"
+    },
+    {
+      "glob": "bin/*.mjs",
+      "format": "any"
+    },
+    {
+      "glob": "src/**",
+      "format": "any"
+    },
+    {
+      "glob": "test/**",
+      "format": "any"
     }
   ],
   "requiredPerCompany": [

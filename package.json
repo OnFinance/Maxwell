@@ -32,9 +32,11 @@
     "investigate:aws:intake": "node .claude/scripts/incident-investigation/alert-sqs-run.mjs",
     "audit:security:validate": "node .claude/scripts/security-audit/validate.mjs",
     "kpis": "node .claude/scripts/kpis/compute.mjs",
-    "test": "npm run --silent test:schemas && node --test \".claude/scripts/**/*.test.mjs\"",
+    "test": "npm run --silent test:schemas && node --test \".claude/scripts/**/*.test.mjs\" && npm run --silent test:web3",
     "test:schemas": "jsonschema test .claude/schemas/tests --resolve .claude/schemas/v1 --resolve .claude/schemas/vocab",
-    "import:artex": "node .claude/scripts/soc/import-artex.mjs"
+    "import:artex": "node .claude/scripts/soc/import-artex.mjs",
+    "test:web3": "node --test \"test/**/*.test.mjs\"",
+    "audit:contracts": "node bin/audit.mjs"
   },
   "devDependencies": {
     "@sourcemeta/jsonschema": "^16.10.0",

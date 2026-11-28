@@ -44,6 +44,8 @@ Maxwell/
 │       │   └── <repo_id>.json
 │       ├── README.md
 │       └── credentials.json              # sops/age-encrypted references, never values
+├── bin/
+│   └── audit.mjs                         # headless smart-contract audit entrypoint (section 12)
 ├── company-profile/
 │   └── <company_id>/
 │       ├── catalogs/                     # optional: the company's own controls (co:<company_id>:<slug>)
@@ -93,6 +95,12 @@ Maxwell/
 │   │   ├── <kpi_id>.md
 │   │   └── runs.jsonl
 │   └── metrics.json
+├── src/                                  # smart-contract auditor: deterministic code plus its prompt files
+│   ├── agents/                           # specialist reviewer and refuter prompts (<chain>-reviewer.md, refuter.md)
+│   ├── schemas/                          # JSON Schemas the nested claude -p runs must answer in
+│   ├── skills/                           # per-chain vulnerability checklists (<chain>-checklist.md)
+│   └── *.mjs
+├── test/                                 # node --test suites and fixtures for bin/ and src/
 ├── .editorconfig
 ├── .gitignore
 ├── AGENTS.md
@@ -225,3 +233,34 @@ timelines agree with each other. 4. You did not create any file outside the layo
 - Where they run is `company-profile/<company_id>/sdlc/executor.json`, set only by `/connect-sandbox`. Exit 3 from
   either helper means no executor, a blocked environment or missing access: in an interactive session suggest
   `/connect-sandbox`; in a headless run review manually or write a plan-only observation, and record why.
+
+## 12. Smart-contract auditor (`bin/audit.mjs`)
+- `node bin/audit.mjs --target <dir|file> --chain ethereum|solana --out <file.sarif>` audits a Solidity tree or a
+  Solana program (native or Anchor) and writes SARIF 2.1.0. It exits 0 whenever it could write the log, including
+  when there are no findings or the model or tools failed (reasons go in `runs[0].invocations[0]
+  .toolExecutionNotifications`); it exits 2 on bad arguments. It writes nothing inside this workspace and does not
+  touch the soc ledger. Other workflows consume its SARIF output.
+- Pipeline: `src/discover.mjs` picks in-scope sources (it skips dependencies, tests, mocks, build output and
+  interface-only Solidity), `src/hints.mjs` and the optional `src/semgrep.mjs` produce pre-analysis hints,
+  `src/plan.mjs` batches files by risk within the budget, and each batch gets one specialist review and one
+  adversarial refutation as tool-less `claude -p` runs (`src/claude.mjs`) whose answers must match
+  `src/schemas/*.schema.json`. Candidates rated below medium are dropped before refutation. Only candidates the
+  refuter confirms with confidence of at least 0.6 are reported, with the severity, category and lines it corrects.
+  If refutation fails, nothing is reported. Hints steer reviewers and are never reported on their own.
+- Prompts are files: change reviewer behaviour in `src/agents/` and `src/skills/`, not in code. Every category must
+  come from `src/taxonomy.mjs`. Never put benchmark contract names, addresses, program ids or code snippets in
+  prompts, checklists, rules or tests.
+- Budget and time: `MAXWELL_EVAL_BUDGET_USD` (or `MAXWELL_BUDGET_USD`, default 5) is the total. Each nested run gets
+  `--max-budget-usd` taken from what is left, and the total spent is reported in `runs[0].properties.costUsd`.
+  `MAXWELL_DEADLINE_MS` (default 18 minutes) bounds the wall clock. `MAXWELL_REVIEW_MODEL` and
+  `MAXWELL_REFUTE_MODEL` default to `opus`, `MAXWELL_CONCURRENCY` to 3, and `MAXWELL_CLAUDE_BIN` overrides the CLI.
+- Optional tools are detected, never required. Semgrep is the only one wired in so far. Solidity uses
+  Decurity/semgrep-smart-contracts `solidity/security` and Solana uses semgrep/semgrep-rules `rust/`, each pinned
+  to a full commit in `src/semgrep.mjs`. The rules are fetched once at that commit into
+  `$XDG_CACHE_HOME/maxwell-web3/semgrep-rules` (or into `MAXWELL_SEMGREP_RULES_DIR`, which offline hosts can seed
+  with `<repo>@<sha>/` checkouts that contain a `.maxwell-pinned` marker). `MAXWELL_SEMGREP_FETCH=0` forbids
+  fetching, `MAXWELL_SEMGREP=0` disables Semgrep, and `MAXWELL_SEMGREP_CONFIG` adds more rule paths. Other tools
+  (slither, solc-select, mythril, echidna, forge, anchor, cargo-audit) must follow the same pattern: detect, run
+  offline, use the output as hints, and degrade to a notification. Aderyn is archived upstream, so do not add it.
+- Tests: `npm run test:web3` (part of `npm test`) uses stand-in `claude` and `semgrep` CLIs from `test/fixtures/`.
+  Add a `node --test` case for every new deterministic module.
