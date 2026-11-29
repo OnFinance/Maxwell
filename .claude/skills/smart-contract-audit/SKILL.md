@@ -78,3 +78,14 @@ follow the DASP taxonomy; Solana classes follow the sealevel-attacks categories.
 Map to the most specific instrument for the company's jurisdiction first, then global standards (NIST,
 CIS, OWASP). For Singapore digital-asset platforms, MAS TRM is the target instrument; until a MAS control
 catalog exists in `regulatory-catalogs`, cite the global controls and record MAS as an open mapping gap.
+
+## Benchmark adapter
+
+`node .claude/scripts/smart-contract-audit/bench.mjs --target <absolute dir> --chain ethereum|solana --out <file>`
+measures this workflow; it is not a separate auditor. Each call copies the workspace to a temporary directory
+(`node_modules` symlinked), seeds a throwaway company with one application whose repository checkout is a copy of
+the target, sets the docker static executor with `sandbox/connect.mjs`, runs `audit-smart-contracts` through
+`run-headless.mjs` (capped by `MAXWELL_EVAL_BUDGET_USD`, stopped after 19 minutes), converts the findings appended to
+that company's ledger into SARIF 2.1.0 with `properties.category` in the evaluation taxonomy and the run cost in
+`runs[0].properties.costUsd`, and deletes the copy. The category comes from the `[class]` tag the ledger keeper
+puts at the start of each finding title, else from the analyser rule id, else from the finding's wording.
