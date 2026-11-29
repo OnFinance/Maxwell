@@ -91,6 +91,10 @@ const CANDIDATE_SCHEMA = {
           confidence: { enum: ['confirmed', 'needs_validation', 'rejected'] },
           appId: { type: 'string' }, repoId: { type: 'string' },
           location: { type: 'string' }, rule: { type: 'string' },
+          title: { type: 'string', maxLength: 300 },
+          path: { type: 'string', maxLength: 1024 },
+          startLine: { type: 'integer', minimum: 1 }, endLine: { type: 'integer', minimum: 1 },
+          exploitScenario: { type: 'string', maxLength: 2000 }, remediation: { type: 'string', maxLength: 2000 },
           sourceKind: { enum: ['sarif', 'agent-analysis', 'manual'] },
           regulatoryRefs: { type: 'array', items: { type: 'object' } },
           exploitReproduced: { type: 'boolean' }, evidenceRef: { type: 'string' },
@@ -157,7 +161,9 @@ const perRepo = await parallel(repos.map((r) => async () => ask(
   + `${r.pinnedCommit ? ` at commit ${r.pinnedCommit}` : ''}. Run the chain-appropriate pinned analysers through`
   + ` the sandbox executor and return candidate findings mapped to the vulnerability taxonomy and regulatory`
   + ` controls. EVM findings use sourceKind "sarif"; Solana structural findings use "agent-analysis". A rule`
-  + ` firing is a candidate, not a finding.`,
+  + ` firing is a candidate, not a finding. For each candidate give class (from the taxonomy), a one-line title,`
+  + ` path (relative to the repository root), startLine and endLine of the vulnerable statement or function,`
+  + ` exploitScenario (who calls what, and the on-chain result) and remediation.`,
   { label: `analyse ${r.appId}/${r.repoId}`, phase: 'Analyse', agentType: 'contract-auditor', schema: CANDIDATE_SCHEMA, effort: 'high' },
 )));
 let candidates = [];
@@ -194,7 +200,7 @@ const refute = await ask(
   `${scopeNote} You are the refuter for "${WORKFLOW}". Attack each candidate through the exploitability,`
   + ` evidence and regulatory-mapping lenses. The evidence lens vetoes at every severity; high and critical`
   + ` candidates must survive all lenses and critical requires the reproduction. Return only the accepted`
-  + ` candidates. Candidates: ${JSON.stringify(proven)}`,
+  + ` candidates, each with all of its fields kept. Candidates: ${JSON.stringify(proven)}`,
   { label: 'refute', phase: 'Refute', agentType: 'refuter', schema: CANDIDATE_SCHEMA, effort: 'high' },
 );
 let accepted = refute && Array.isArray(refute.candidates) ? refute.candidates : [];
@@ -226,7 +232,10 @@ const ledger = await ask(
   + ` node .claude/scripts/soc/append.mjs, then version the ledger with node .claude/scripts/soc/version.mjs`
   + `${sessionId ? ` --session ${sessionId}` : ''}${runId ? ` (runId ${runId})` : ''} --workflow ${WORKFLOW}.`
   + ` EVM findings use source.kind "sarif"; Solana structural findings use "agent-analysis". Each finding`
-  + ` carries its regulatoryRef, fingerprint and any exploit evidence. Return counts. Accepted: ${JSON.stringify(accepted)}`,
+  + ` carries its regulatoryRef, fingerprint and any exploit evidence. Set location {path, startLine, endLine} from`
+  + ` the candidate's path and lines, start the title with the taxonomy class in brackets (e.g. "[reentrancy] ...")`
+  + ` and end the description with an "Exploit scenario:" paragraph and a "Remediation:" paragraph taken from the`
+  + ` candidate. Return counts. Accepted: ${JSON.stringify(accepted)}`,
   { label: 'ledger', phase: 'Ledger', agentType: 'soc-ledger-keeper', schema: COUNT_SCHEMA, effort: 'high' },
 );
 if (ledger) {
