@@ -603,6 +603,27 @@
       }
     },
     {
+      "name": "slither",
+      "category": "scanner",
+      "version": "0.11.6",
+      "versionCheck": {
+        "args": [
+          "--version"
+        ],
+        "expect": "0.11.6"
+      },
+      "source": "https://github.com/crytic/slither/releases/tag/0.11.6",
+      "image": {
+        "ref": "docker.io/smartbugs/slither:0.11.6",
+        "digest": "sha256:3df09b621990d22e529f1b2ef221e856e0826c0214c0241182f44fa56a100747",
+        "invoke": "slither",
+        "user": "",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
       "name": "spectral",
       "category": "scanner",
       "version": "6.16.3",

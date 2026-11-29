@@ -367,6 +367,47 @@
       },
       "prompt": "{file:./.agents/agents/container-prober.prompt.md}"
     },
+    "contract-auditor": {
+      "description": "Audits EVM (Solidity) and Solana (Rust/Anchor) smart contracts in a target application's repositories for audit-smart-contracts. Runs the pinned analysers through the sandbox executor, maps candidates to the smart-contract vulnerability taxonomy and to regulatory controls, and returns candidate findings for independent refutation. Read-only: never applies changes and never tests a live chain.",
+      "mode": "all",
+      "model": "anthropic/claude-opus-5",
+      "permission": {
+        "read": "allow",
+        "edit": "deny",
+        "write": "deny",
+        "patch": "deny",
+        "bash": {
+          "*": "deny",
+          "node .claude/scripts/toolchain/scan.mjs *": "allow",
+          "node .claude/scripts/sandbox/exec.mjs *": "allow",
+          "node .claude/scripts/soc/*": "allow",
+          "sops --decrypt *": "deny",
+          "sops -d *": "deny",
+          "rm -rf *": "deny",
+          "git push --force *": "deny",
+          "ssh *": "deny",
+          "curl *": "deny",
+          "git push *": "deny",
+          "*.config/maxwell/*": "deny",
+          "*.cache/maxwell/*": "deny",
+          "git push --force*": "deny"
+        },
+        "webfetch": "deny",
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "skill": "deny",
+        "task": "deny",
+        "todowrite": "deny",
+        "todoread": "deny",
+        "external_directory": {
+          "*": "deny",
+          "~/.local/share/opencode/tool-output/*": "allow",
+          "/tmp/opencode/*": "allow"
+        }
+      },
+      "prompt": "{file:./.agents/agents/contract-auditor.prompt.md}"
+    },
     "ctx-researcher": {
       "description": "Research unit of refresh-ctx for one regulated Indian financial-services company. Builds the Snapshot skeleton of company-profile/<company_id>/details.json, rechecks one worklist unit or runs one discovery lens against the regulators' own registers, MCA and exchange files, and builds the organization context tree: the Structure stage (business units, listing, licences, platforms), one Obligations stage per regulator (the obligation set and the questionnaire it raises) and one Answer stage per questionnaire (answers grounded in fetched sources, or open), all under the grounding contract and the bias-toward-no-op rule. Writes nothing: refuters verify, soc-ledger-keeper records, the validator patches details.json and writes context.json. Read-only against target systems.",
       "mode": "all",
@@ -461,6 +502,45 @@
         }
       },
       "prompt": "{file:./.agents/agents/devenv-auditor.prompt.md}"
+    },
+    "exploit-prover": {
+      "description": "Attempts to reproduce candidate smart-contract vulnerabilities for audit-smart-contracts inside Maxwell's sandbox: a Foundry test for EVM bugs and an in-process LiteSVM or solana-program-test case for Solana. A candidate is confirmed only with a passing exploit. Read-only against targets: runs on a sandboxed copy, never mutates a repository and never touches a live chain or a funded wallet.",
+      "mode": "all",
+      "model": "anthropic/claude-sonnet-5",
+      "permission": {
+        "read": "allow",
+        "edit": "deny",
+        "write": "deny",
+        "patch": "deny",
+        "bash": {
+          "*": "deny",
+          "node .claude/scripts/sandbox/exec.mjs *": "allow",
+          "sops --decrypt *": "deny",
+          "sops -d *": "deny",
+          "rm -rf *": "deny",
+          "git push --force *": "deny",
+          "ssh *": "deny",
+          "curl *": "deny",
+          "git push *": "deny",
+          "*.config/maxwell/*": "deny",
+          "*.cache/maxwell/*": "deny",
+          "git push --force*": "deny"
+        },
+        "webfetch": "deny",
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "skill": "deny",
+        "task": "deny",
+        "todowrite": "deny",
+        "todoread": "deny",
+        "external_directory": {
+          "*": "deny",
+          "~/.local/share/opencode/tool-output/*": "allow",
+          "/tmp/opencode/*": "allow"
+        }
+      },
+      "prompt": "{file:./.agents/agents/exploit-prover.prompt.md}"
     },
     "fix-author": {
       "description": "Writes reviewable unified diffs that fix confirmed ledger findings for impl-auto-improvement, following .claude/skills/diff-suggestions/SKILL.md. Reads the repo checkout under applications/<app_id>/repos/<repo_id>/ at its pinned commit, stages one minimal single-category diff per finding in a /tmp scratch tree, proves it with git apply --check and returns it (or, outside the workflow, writes it to company-profile/<company_id>/suggestions/suggestions/<sug_id>/<repo_id>/<name>.diff and registers it in suggestions/master.json as proposed). Also runs the read-only 30-day retention check on merged suggestions. Never edits target repos in place, never commits, pushes or opens PRs.",
