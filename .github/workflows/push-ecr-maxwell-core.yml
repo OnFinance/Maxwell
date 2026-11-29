@@ -1,0 +1,67 @@
+# Build and push the Maxwell Core headless runner image to ECR.
+# Manual (workflow_dispatch) or on a `core-v*` tag, so ordinary pushes to main do not build images.
+# Auth is OIDC (no static keys): the AWS_ECR_PUSH_ROLE_ARN role trusts this repo's OIDC subject and
+# may push only to the maxwell-core ECR repository. Prerequisites (one-time, outside this repo):
+#   - ECR repository 598515435126.dkr.ecr.ap-south-1.amazonaws.com/maxwell-core (immutable tags, scan on push)
+#   - an IAM role for GitHub OIDC with ecr:GetAuthorizationToken + push to that repo only
+# Action versions use major tags here; pin them to commit SHAs before production per supply-chain policy.
+name: push-ecr-maxwell-core
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref to build
+        required: false
+        default: ""
+  push:
+    tags:
+      - "core-v*"
+
+concurrency:
+  group: push-ecr-maxwell-core-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: ap-south-1
+  ECR_REGISTRY: 598515435126.dkr.ecr.ap-south-1.amazonaws.com
+  ECR_REPOSITORY: maxwell-core
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.ref }}
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ECR_PUSH_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: true
+          sbom: true
+          tags: |
+            ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+            ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:latest

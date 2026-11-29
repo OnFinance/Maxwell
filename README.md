@@ -1152,6 +1152,31 @@ origin only when it, too, comes from the `*Ref` settings. `executor.file` serves
 4. Edit harness assets in `.claude/` only, then run `npm run sync:agents` to regenerate the OpenCode mirror.
 5. Run `npm run validate && npm test` before opening a pull request.
 
+## Headless deployment (Maxwell Core runner)
+
+Maxwell Core runs as a headless job, not a service: one invocation of
+`node .claude/scripts/run-headless.mjs --workflow <name> --company <id>` on a harness, which records
+schema-validated JSON back into the workspace and ingests the session for KPIs. The `Dockerfile` builds the
+runner image for that job.
+
+**Image.** Node 22 plus the OpenCode harness, git, openssl, and age + sops (for the sops/age-encrypted
+credential *references* in `applications/<app>/credentials.json`; values are never decrypted into the
+workspace). The harness (`.claude`, `.agents`, `opencode.json`) is baked at the build commit. Company state
+(`company-profile/<company>`, `applications`, `kpis`) is not baked — it is mounted at run time (see below).
+
+**Build and publish.** `.github/workflows/push-ecr-maxwell-core.yml` builds and pushes to
+`…/maxwell-core:<sha>` and `:latest` on a `core-v*` tag or manual dispatch, using GitHub OIDC (no static
+keys). One-time prerequisites: an ECR repository `maxwell-core` (immutable tags, scan on push) and an IAM
+role for the repo's OIDC subject that may push only to it (`AWS_ECR_PUSH_ROLE_ARN`).
+
+**Run.** The orchestrating Kubernetes manifests live in the deployments repo, not here. They supply the
+runner image, mount a writable workspace volume, clone the company state repo into it (init container), set
+model access (Amazon Bedrock via IRSA, or an Anthropic key), and pass the workflow arguments. Phase 1
+workflows (`refresh-ctx`, `refresh-soc`, `report-*`) need no scanner sandbox; phase 2 (`execute-scr`, probes)
+runs scanners through the cluster's Kubernetes executor, not Docker-in-image.
+
+Action versions in the workflow use major tags; pin them to commit SHAs before production.
+
 ## License
 
 [GNU Affero General Public License v3.0](LICENSE). If you run a modified Maxwell as a network service, you must make
