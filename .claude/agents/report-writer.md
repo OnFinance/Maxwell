@@ -67,6 +67,7 @@ x-maxwell:
     - impl-auto-improvement
     - report-audit-findings
     - report-audit-improvements
+    - audit-smart-contracts
   writes:
     - company-profile/*/summary.md
   readOnlyTargets: true
