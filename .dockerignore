@@ -1,0 +1,18 @@
+# Keep the build context to the harness. Company state and checkouts are mounted at run time,
+# never baked into the runner image.
+.git
+node_modules
+.agents/node_modules
+
+# Company state and generated data (provided at run time from the state repo / workspace volume).
+company-profile/*
+applications/*
+cves/data
+cves/search
+kpis/data
+
+# Local and scratch
+*.log
+.DS_Store
+.vscode
+.idea

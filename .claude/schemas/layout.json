@@ -12,6 +12,8 @@
     "package.json",
     "package-lock.json",
     "opencode.json",
+    "Dockerfile",
+    ".dockerignore",
     ".github",
     ".claude",
     ".agents",
@@ -45,6 +47,14 @@
     ]
   },
   "rules": [
+    {
+      "glob": "Dockerfile",
+      "format": "any"
+    },
+    {
+      "glob": ".dockerignore",
+      "format": "any"
+    },
     {
       "glob": "LICENSE",
       "format": "any"
