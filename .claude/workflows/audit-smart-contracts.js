@@ -7,13 +7,13 @@
 // Smart-Contract Audit section of summary.md. Static source inspection is read-only; every analyser and
 // exploit run goes through the sandbox executor; no live chain and no funded wallet are ever used.
 // args: { companyId (required), appIds?: string[], chains?: ("evm"|"solana")[] (default both),
-//         dryRun?: boolean, now?: RFC3339 'Z' string, sessionId?: string, runId?: string }
+//         dryRun?: boolean, evalMode?: boolean (benchmark run: skip Report and ledger versioning, which do not change findings), now?: RFC3339 'Z' string, sessionId?: string, runId?: string }
 export const meta = {
   name: 'audit-smart-contracts',
   description: 'Audits EVM and Solana smart contracts: analyser coverage, sandbox exploit reproduction, independent refutation, regulatory mapping and SOC ledger output.',
   phases: [
     { title: 'Scout', detail: 'contract-auditor lists repos whose languages include solidity or that hold a Solana Anchor/Rust program, at their pinned commit' },
-    { title: 'Toolchain', detail: 'Confirm the pinned analysers (Slither, Semgrep, Foundry, Anchor, cargo-audit) and the sandbox executor are available; otherwise record a plan-only observation and stop' },
+    { title: 'Toolchain', detail: 'Confirm the sandbox executor is available, otherwise record a plan-only observation and stop; analysers without a pin (Slither, Semgrep, Foundry, Anchor, cargo-audit) are listed and replaced by read-only source review' },
     { title: 'Analyse', detail: 'contract-auditor runs the chain-appropriate analysers and returns candidate findings mapped to the vulnerability taxonomy and regulatory controls' },
     { title: 'Prove', detail: 'exploit-prover reproduces high and critical candidates in the sandbox (Foundry for EVM, LiteSVM or solana-program-test for Solana); only a passing exploit confirms a candidate' },
     { title: 'Refute', detail: 'refuter attacks each surviving candidate through the exploitability, evidence and regulatory-mapping lenses; evidence vetoes, high and critical need unanimity' },
@@ -35,6 +35,7 @@ const chains = Array.isArray(a.chains) && a.chains.length
   : VALID_CHAINS;
 if (!chains.length) throw new Error('args.chains must be a non-empty subset of ["evm","solana"]');
 const dryRun = a.dryRun === true;
+const evalMode = a.evalMode === true;
 const now = typeof a.now === 'string' ? a.now : null;
 const sessionId = typeof a.sessionId === 'string' ? a.sessionId : null;
 const runId = typeof a.runId === 'string' ? a.runId : null;
@@ -75,6 +76,7 @@ const SCOUT_SCHEMA = {
     },
     toolchainReady: { type: 'boolean' },
     unavailableReason: { type: 'string', maxLength: 500 },
+    missingAnalysers: { type: 'array', maxItems: 20, items: { type: 'string', maxLength: 200 } },
   },
 };
 const CANDIDATE_SCHEMA = {
@@ -115,7 +117,7 @@ const COUNT_SCHEMA = {
 const skipped = [];
 const result = {
   companyId, workflow: WORKFLOW, chains, dryRun,
-  repos: 0, candidates: 0, confirmed: 0, accepted: 0, findings: 0, observations: 0, skipped,
+  repos: 0, candidates: 0, confirmed: 0, accepted: 0, findings: 0, observations: 0, skipped, missingAnalysers: [],
 };
 
 // Phase 1: Scout contract repos and confirm the toolchain/executor.
@@ -123,14 +125,19 @@ phase('Scout');
 const scout = await ask(
   `${scopeNote} You are the contract-auditor scouting for "${WORKFLOW}". List the application repositories in`
   + ` scope that contain smart contracts: EVM repos (languages include solidity) and Solana repos (an Anchor`
-  + ` or Rust program). For each, give appId, repoId, chain and pinnedCommit. Then confirm whether the pinned`
-  + ` analyser toolchain and the sandbox executor are available (toolchainReady); if not, give unavailableReason.`,
+  + ` or Rust program). For each, give appId, repoId, chain and pinnedCommit. Then set toolchainReady: true when the`
+  + ` sandbox executor is configured and reachable, false only when it is not (give unavailableReason). List in`
+  + ` missingAnalysers each chain-appropriate analyser (Slither, Semgrep, Foundry, Anchor, cargo-audit, ...) that is not`
+  + ` pinned in toolchain.json or cannot run; a missing analyser alone does not make toolchainReady false, because the`
+  + ` audit continues with read-only source review for it.`,
   { label: 'scout', phase: 'Scout', agentType: 'contract-auditor', schema: SCOUT_SCHEMA, effort: 'medium' },
 );
 if (!scout || !Array.isArray(scout.repos)) {
   skipped.push({ reason: 'Scout did not return a repository list' });
   return result;
 }
+const missingAnalysers = Array.isArray(scout.missingAnalysers) ? scout.missingAnalysers.slice(0, 20) : [];
+result.missingAnalysers = missingAnalysers;
 const repos = appFilter ? scout.repos.filter((r) => appFilter.includes(r.appId)) : scout.repos;
 result.repos = repos.length;
 if (!repos.length) {
@@ -160,7 +167,9 @@ const perRepo = await parallel(repos.map((r) => async () => ask(
   `${scopeNote} Audit ${r.chain.toUpperCase()} contracts in application "${r.appId}" repository "${r.repoId}"`
   + `${r.pinnedCommit ? ` at commit ${r.pinnedCommit}` : ''}. Run the chain-appropriate pinned analysers through`
   + ` the sandbox executor and return candidate findings mapped to the vulnerability taxonomy and regulatory`
-  + ` controls. EVM findings use sourceKind "sarif"; Solana structural findings use "agent-analysis". A rule`
+  + ` controls.${missingAnalysers.length ? ` These analysers are unavailable: ${missingAnalysers.join(', ')}; run the ones that remain and`
+    + ` cover the rest by read-only review of the source (sourceKind "agent-analysis"); do not stop because one is missing.` : ''}`
+  + ` EVM analyser findings use sourceKind "sarif"; Solana structural and source-review findings use "agent-analysis". A rule`
   + ` firing is a candidate, not a finding. For each candidate give class (from the taxonomy), a one-line title,`
   + ` path (relative to the repository root), startLine and endLine of the vulnerable statement or function,`
   + ` exploitScenario (who calls what, and the on-chain result) and remediation.`,
@@ -229,13 +238,15 @@ phase('Ledger');
 const ledger = await ask(
   `${scopeNote} You are the soc-ledger-keeper for "${WORKFLOW}". Append the accepted smart-contract findings`
   + ` and any positive/inconclusive observations to company-profile/${companyId}/soc/main.jsonl via`
-  + ` node .claude/scripts/soc/append.mjs, then version the ledger with node .claude/scripts/soc/version.mjs`
-  + `${sessionId ? ` --session ${sessionId}` : ''}${runId ? ` (runId ${runId})` : ''} --workflow ${WORKFLOW}.`
+  + ` node .claude/scripts/soc/append.mjs${evalMode ? '. Do not version the ledger.' : ', then version the ledger with node .claude/scripts/soc/version.mjs'
+    + `${sessionId ? ` --session ${sessionId}` : ''}${runId ? ` (runId ${runId})` : ''} --workflow ${WORKFLOW}.`}`
   + ` EVM findings use source.kind "sarif"; Solana structural findings use "agent-analysis". Each finding`
   + ` carries its regulatoryRef, fingerprint and any exploit evidence. Set location {path, startLine, endLine} from`
   + ` the candidate's path and lines, start the title with the taxonomy class in brackets (e.g. "[reentrancy] ...")`
   + ` and end the description with an "Exploit scenario:" paragraph and a "Remediation:" paragraph taken from the`
-  + ` candidate. Return counts. Accepted: ${JSON.stringify(accepted)}`,
+  + ` candidate.${missingAnalysers.length ? ` Also append one inconclusive observation (methods ["manual"]) recording that these`
+    + ` analysers did not run and the code they cover was reviewed by reading the source: ${missingAnalysers.join(', ')}.` : ''}`
+  + ` Return counts. Accepted: ${JSON.stringify(accepted)}`,
   { label: 'ledger', phase: 'Ledger', agentType: 'soc-ledger-keeper', schema: COUNT_SCHEMA, effort: 'high' },
 );
 if (ledger) {
@@ -243,9 +254,9 @@ if (ledger) {
   result.observations = ledger.observations || 0;
 }
 
-// Phase 8: Refresh the report section.
+// Phase 8: Refresh the report section (skipped in benchmark runs: it does not change findings).
 phase('Report');
-await ask(
+if (!evalMode) await ask(
   `${scopeNote} You are the report-writer for "${WORKFLOW}". Refresh the "Smart-Contract Audit" section of`
   + ` company-profile/${companyId}/summary.md from the ledger: contracts audited, confirmed findings by`
   + ` severity and chain, reproduced exploits and any open mapping gaps (such as a missing MAS catalog).`

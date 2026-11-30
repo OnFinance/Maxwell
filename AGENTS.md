@@ -181,7 +181,8 @@ timelines agree with each other. 4. You did not create any file outside the layo
   Default model is Opus (`--model opus`). If another model is requested and it hits a usage limit (HTTP 429), the
   runner retries the whole invocation on `--fallback-model` (default `opus`). Every session is ingested for KPIs.
   A run succeeds only when the workflow itself completed with no failed agent. Otherwise the JSON result says why in
-  `outcomeReason`, `workflowRun` gives `{name, launched, status, failedAgents}`, and `outcome` is `max-budget` when
+  `outcomeReason`, `workflowRun` gives `{name, launched, status, failedAgents}`, `workflowResult` is the value the
+  workflow script returned (null when unknown), and `outcome` is `max-budget` when
   the `--budget-usd` cap was reached (also while the workflow ran in the background), `max-turns`, or `error`.
   The JSON result also lists what the run did: `files` (workspace files it changed; session KPI files apart in
   `sessionFiles`), `ledger` (records appended to the company's `soc/main.jsonl`: count, by kind, ids; or

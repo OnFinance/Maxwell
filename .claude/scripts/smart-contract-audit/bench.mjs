@@ -13,8 +13,13 @@
 //   5. converts the findings the run appended to the company's soc/main.jsonl into SARIF 2.1.0 (sarif-findings skill),
 //      with properties.category in the evaluation taxonomy, and writes it to --out;
 //   6. deletes the temporary copy (unless --keep).
-// Exit: 0 SARIF written (also when the workflow found nothing or stopped early; see invocations[0]), 1 setup failure
-// (an empty SARIF log is still written when possible), 2 usage.
+// MAXWELL_EVAL_HARNESS (claude-code|opencode) and MAXWELL_EVAL_MODEL select run-headless's --harness and --model; the
+// child run gets MAXWELL_EVAL=1, which makes the workflow skip phases that do not change findings (Report).
+// Exit: 0 only when the workflow ran to completion (SARIF written, possibly with no results because the code is clean);
+// 1 when the run is incomplete (budget exhausted, timeout, still running in the background, failed agent, plan-only
+// because the workflow stopped before analysing: no executor, no repository list; read from run-headless
+// workflowResult.skipped, never from prose) or setup failed: the reason is on stderr and no SARIF is written, so
+// a stopped run can never be read as a clean result; 2 usage.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -400,11 +405,14 @@ export function configureExecutor(ws, companyId) {
 // ---------------------------------------------------------------------------------------------------------------
 // Running the workflow
 // ---------------------------------------------------------------------------------------------------------------
-function runWorkflow(ws, { companyId, appId, budgetUsd, model, timeoutMs, resultFile, runId }) {
+function runWorkflow(ws, { companyId, appId, budgetUsd, model, harness, timeoutMs, resultFile, runId }) {
   const args = ['.claude/scripts/run-headless.mjs', '--workflow', WORKFLOW, '--company', companyId, '--app', appId, '--run-id', runId, '--result-file', resultFile, '--limit-waits', '0'];
   if (budgetUsd) args.push('--budget-usd', String(budgetUsd));
   if (model) args.push('--model', model);
-  const env = { ...process.env, MAXWELL_RUN_ID: runId };
+  if (harness) args.push('--harness', harness);
+  // claude -p stops waiting for a background workflow after this much idle time and drops its result; wait as long
+  // as the run itself may last, the timeout below is what ends it.
+  const env = { ...process.env, MAXWELL_RUN_ID: runId, MAXWELL_EVAL: '1', CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(timeoutMs + 60000) };
   delete env.MAXWELL_EXECUTOR_FILE;
   return new Promise((done) => {
     const child = spawn(process.execPath, args, { cwd: ws, env, detached: true, stdio: ['ignore', process.stderr, process.stderr] });
@@ -440,6 +448,41 @@ function costOf(ws, result) {
   return total;
 }
 
+// Skip reasons audit-smart-contracts returns when it stopped before analysing any code. Other skip reasons ("No
+// candidate findings produced", "No candidate survived refutation") are real results: the code was analysed.
+const STOPPED_BEFORE_ANALYSIS = /^(toolchain or sandbox executor unavailable|scout did not return a repository list|no in-scope repositories)/i;
+// Fallback when the workflow's return value is unknown: the plan-only observation the Toolchain phase writes.
+const PLAN_ONLY_OBSERVATION = /audit could not run|toolchain or sandbox executor (?:is )?unavailable/i;
+
+// Why the run did not audit the code to the end, or null when it did. An empty result from such a run says nothing
+// about the code, so the caller must not turn it into a SARIF log. The decision rests on the workflow's structured
+// return value (run-headless workflowResult) and the ledger, never on the session's closing prose, which routinely
+// says "could not run" about one analyser or quotes finding titles.
+export function incompleteReason(run, ledgerText = '') {
+  if (!run) return 'the run did not start';
+  if (run.timedOut) return `stopped after the time limit (${run.timeoutMinutes} minutes) before the workflow finished`;
+  const r = run.result;
+  if (!r) return `run-headless exited ${run.code} without a result`;
+  if (r.outcome !== 'success') return `${r.outcome}: ${r.outcomeReason || 'the run did not complete'}`;
+  const w = r.workflowRun;
+  if (w && !(w.launched && w.status === 'completed' && (w.failedAgents || 0) === 0)) {
+    return `the workflow did not complete (launched=${w.launched}, status=${w.status === null || w.status === undefined ? 'still running in the background' : w.status}, failedAgents=${w.failedAgents})`;
+  }
+  const wr = r.workflowResult;
+  if (wr && typeof wr === 'object') {
+    const stop = (Array.isArray(wr.skipped) ? wr.skipped : []).map((s) => String((s && s.reason) || '')).find((t) => STOPPED_BEFORE_ANALYSIS.test(t));
+    return stop ? `plan-only run, nothing was analysed: ${stop.slice(0, 300)}` : null;
+  }
+  const records = [];
+  for (const line of String(ledgerText || '').split('\n')) {
+    if (!line.trim()) continue;
+    try { records.push(JSON.parse(line)); } catch { /* skip */ }
+  }
+  if (records.some((rec) => rec && rec.kind === 'finding')) return null;
+  const obs = records.find((rec) => rec && rec.kind === 'observation' && PLAN_ONLY_OBSERVATION.test(`${rec.title || ''} ${rec.description || ''}`));
+  return obs ? `plan-only run, nothing was analysed: ${String(obs.title || obs.description).slice(0, 300)}` : null;
+}
+
 function parseCli(argv) {
   const out = { keep: false };
   for (let i = 0; i < argv.length; i += 1) {
@@ -472,6 +515,8 @@ async function main() {
   if (budget && !(Number(budget) > 0)) { console.error('budget must be a positive number of USD'); process.exit(2); }
   const timeoutMs = Math.max(1, Number(cli.timeoutMinutes || process.env.MAXWELL_EVAL_TIMEOUT_MINUTES || 19)) * 60000;
   const runId = process.env.MAXWELL_RUN_ID && /^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(process.env.MAXWELL_RUN_ID) ? process.env.MAXWELL_RUN_ID : `run_${ulid()}`;
+  const harness = process.env.MAXWELL_EVAL_HARNESS || '';
+  if (harness && !['claude-code', 'opencode'].includes(harness)) { console.error('MAXWELL_EVAL_HARNESS must be claude-code or opencode'); process.exit(2); }
   const startTimeUtc = nowIso();
   const targetFiles = listFiles(target);
   const writeOut = (sarif) => { mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, JSON.stringify(sarif, null, 2) + '\n'); };
@@ -482,11 +527,19 @@ async function main() {
     const seeded = seedCompany(ws, { target, chain: cli.chain, runId });
     configureExecutor(ws, seeded.companyId);
     process.stderr.write(`[bench] workspace ${ws}; company ${seeded.companyId}; ${targetFiles.length} target files; budget ${budget || 'none'} USD\n`);
-    const run = await runWorkflow(ws, { companyId: seeded.companyId, appId: seeded.appId, budgetUsd: budget, model: cli.model, timeoutMs, resultFile: join(scratch, 'result.json'), runId });
+    const run = await runWorkflow(ws, { companyId: seeded.companyId, appId: seeded.appId, budgetUsd: budget, model: cli.model || process.env.MAXWELL_EVAL_MODEL || '', harness, timeoutMs, resultFile: join(scratch, 'result.json'), runId });
+    run.timeoutMinutes = timeoutMs / 60000;
     const ledgerFile = join(ws, 'company-profile', seeded.companyId, 'soc', 'main.jsonl');
-    const findings = existsSync(ledgerFile) ? ledgerFindings(readFileSync(ledgerFile, 'utf8')) : [];
-    const outcome = run.timedOut ? 'timeout' : (run.result && run.result.outcome) || 'error';
-    const reason = run.timedOut ? `stopped after ${timeoutMs / 60000} minutes` : run.result ? run.result.outcomeReason : `run-headless exited ${run.code} without a result`;
+    const ledgerText = existsSync(ledgerFile) ? readFileSync(ledgerFile, 'utf8') : '';
+    const why = incompleteReason(run, ledgerText);
+    if (why) {
+      rmSync(out, { force: true });
+      process.stderr.write(`[bench] incomplete run (cost ${costOf(ws, run.result)} USD): ${why}\n`);
+      return 1;
+    }
+    const findings = ledgerFindings(ledgerText);
+    const outcome = 'success';
+    const reason = null;
     const sarif = findingsToSarif(findings, {
       chain: cli.chain, costUsd: costOf(ws, run.result), targetFiles, targetDir: target,
       checkoutPrefix: `applications/${seeded.appId}/repos/${seeded.repoId}/`,
@@ -498,7 +551,7 @@ async function main() {
     return 0;
   } catch (e) {
     process.stderr.write(`[bench] setup failed: ${e.message}\n`);
-    try { writeOut(findingsToSarif([], { chain: cli.chain, invocation: { executionSuccessful: false, startTimeUtc, endTimeUtc: nowIso(), outcome: 'error', reason: e.message } })); } catch { /* nothing more to do */ }
+    try { rmSync(out, { force: true }); } catch { /* nothing to remove */ }
     return 1;
   } finally {
     if (scratch) rmSync(scratch, { recursive: true, force: true });

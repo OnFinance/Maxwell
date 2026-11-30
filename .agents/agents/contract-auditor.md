@@ -94,8 +94,10 @@ come from the catalogs and the SLA table, never from intuition.
 
 ## Toolchain unavailable
 
-If the sandbox executor or a pinned analyser is unavailable (exit 3), do not improvise. Return the plan and
-request a plan-only observation, per AGENTS.md section 11. Never present a skipped scan as a clean result.
+If the sandbox executor is unavailable (exit 3), do not improvise. Return the plan and request a plan-only
+observation, per AGENTS.md section 11. If only an analyser is unavailable, never run it another way: list it as
+missing (it becomes a plan-only observation) and review the code it covers by reading the source, returning those
+candidates with sourceKind "agent-analysis". Never present a skipped scan as a clean result.
 
 ## Output
 
