@@ -172,9 +172,22 @@ test('incompleteReason flags budget, background, failed-agent, timeout and missi
   assert.match(incompleteReason({ code: 1, timedOut: false, result: null }), /without a result/);
 });
 
-test('incompleteReason flags a plan-only run from the result text or the ledger observation', () => {
-  assert.match(incompleteReason(okRun({ result: 'skipped: Toolchain or sandbox executor unavailable: docker missing' })), /plan-only/);
+test('incompleteReason flags a plan-only run from the workflow return value, or the ledger observation when it is unknown', () => {
+  const ret = (...reasons) => ({ repos: 1, candidates: 0, skipped: reasons.map((reason) => ({ reason })) });
+  assert.match(incompleteReason(okRun({ workflowResult: ret('Toolchain or sandbox executor unavailable: docker missing') })), /plan-only/);
+  assert.match(incompleteReason(okRun({ workflowResult: ret('No in-scope repositories contain smart contracts') })), /plan-only/);
   const obs = JSON.stringify({ kind: 'observation', title: 'Smart-contract audit could not run: sandbox executor unavailable', description: '' });
   assert.match(incompleteReason(okRun(), obs + '\n'), /plan-only/);
   assert.equal(incompleteReason(okRun(), JSON.stringify({ kind: 'observation', title: 'Slither ran clean', description: '' }) + '\n'), null);
+});
+
+test('incompleteReason accepts analysed runs whatever the closing prose or finding titles say', () => {
+  const ret = (...reasons) => ({ repos: 1, candidates: 6, accepted: 0, skipped: reasons.map((reason) => ({ reason })) });
+  const prose = 'The workflow completed, but the contracts were not actually scanned: Slither could not run (plan-only).';
+  assert.equal(incompleteReason(okRun({ result: prose, workflowResult: ret('No candidate survived refutation') })), null);
+  assert.equal(incompleteReason(okRun({ result: prose, workflowResult: ret('No candidate findings produced') })), null);
+  assert.equal(incompleteReason(okRun({ result: prose, workflowResult: ret() })), null);
+  const fnd = JSON.stringify({ kind: 'finding', id: 'fnd_x', title: '[reentrancy] refund could not run twice' });
+  const obs = JSON.stringify({ kind: 'observation', title: 'EVM static analysis not run: Slither executor failure, audit could not run Slither', description: '' });
+  assert.equal(incompleteReason(okRun({ result: prose }), `${obs}\n${fnd}\n`), null, 'a run that wrote findings analysed the code');
 });

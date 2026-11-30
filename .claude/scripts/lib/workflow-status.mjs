@@ -96,12 +96,21 @@ export function parseLimitReset(text, now = new Date()) {
   return at;
 }
 
+// text: the workflow output file. Returns the value the workflow script returned, or null when it is absent or unreadable.
+export function workflowReturn(text) {
+  try {
+    const doc = JSON.parse(text);
+    return doc && typeof doc === 'object' && 'result' in doc ? doc.result : null;
+  } catch { return null; }
+}
+
 export function workflowStatus(sessionId) {
   const file = findTranscript(sessionId);
-  if (!file) return { launched: false, workflowName: null, status: null, outputFile: null, failedAgents: 0, errors: [], transcript: null };
+  if (!file) return { launched: false, workflowName: null, status: null, outputFile: null, failedAgents: 0, errors: [], returned: null, transcript: null };
   const st = workflowStatusFromTranscript(readFileSync(file, 'utf8').split('\n'));
-  const failures = st.outputFile && existsSync(st.outputFile) ? agentFailures(readFileSync(st.outputFile, 'utf8')) : { failedAgents: 0, errors: [] };
-  return { ...st, ...failures, transcript: file };
+  const text = st.outputFile && existsSync(st.outputFile) ? readFileSync(st.outputFile, 'utf8') : null;
+  const failures = text !== null ? agentFailures(text) : { failedAgents: 0, errors: [] };
+  return { ...st, ...failures, returned: text !== null ? workflowReturn(text) : null, transcript: file };
 }
 
 // The true outcome of one headless Claude Code invocation that ran a saved workflow. `claude -p` can report success

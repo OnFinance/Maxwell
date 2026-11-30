@@ -57,6 +57,8 @@ if (!env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS) env.CLAUDE_CODE_PRINT_BG_WAIT_CEI
 let sessionId = null; let reported = null; let outcome = 'success'; let result = null;
 // workflowRun: whether the saved workflow was launched and finished (Claude Code); outcomeReason: why a run is not a success.
 let workflowRun = null; let outcomeReason = null;
+// workflowResult: the value the workflow script returned (its counts and skip reasons), or null when unknown.
+let workflowResult = null;
 // Workflows are deterministic scripts: they cannot read the clock, so the run timestamp is taken once here.
 const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 const workflowArgs = { companyId: company, appIds: apps, envIds: envs, dryRun, now, runId };
@@ -135,6 +137,7 @@ if (harness === 'claude-code') {
       ({ finished, outcome } = run);
       outcomeReason = run.reason;
       workflowRun = { name: wf.workflowName, launched: wf.launched, status: wf.status, failedAgents: wf.failedAgents };
+      workflowResult = wf.returned === undefined ? null : wf.returned;
       if (finished) console.error(`[run-headless] ${workflow} completed (task-notification status ${wf.status}, no failed agents)`);
       else console.error(`[run-headless] ${workflow} did not complete: launched=${wf.launched} status=${wf.status || 'none'} failedAgents=${wf.failedAgents} outcome=${outcome}: ${outcomeReason} (transcript ${wf.transcript || 'not found'})`);
     }
@@ -162,6 +165,7 @@ if (harness === 'claude-code') {
   const res = spawnSync(process.execPath, args, { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 1 << 28 });
   writeFileSync(`${logDir}/${runId}.${workflow}.export.json`, res.stdout || '');
   try { result = JSON.parse(res.stdout); } catch { result = null; }
+  workflowResult = result && typeof result === 'object' && 'result' in result ? result.result : null;
   outcome = res.status === 0 ? 'success' : 'error';
   // OpenCode sessions are ingested by the plugin (session.idle); list this run's from the session log run-workflow.mjs
   // keeps outside the workspace. Ingest output goes to stderr so stdout stays the one JSON result.
@@ -186,7 +190,7 @@ const appendedText = ledgerFile ? ledgerAppended(ledgerFile, ledgerBefore) : nul
 const { ledger, findings } = !appendedText ? { ledger: null, findings: [] }
   : appendedText.rewritten ? { ledger: { rewritten: true }, findings: null } : summarizeLedger(appendedText.text);
 const validation = argv.includes('--validate') ? runValidation() : { ran: false };
-const output = { workflow, company, harness, runId, sessionId, reportedCostUsd: reported, outcome, durationMs, result: harness === 'claude-code' ? (result && result.result) : result, workflowRun, outcomeReason, files, sessionFiles, ledger, findings, validation };
+const output = { workflow, company, harness, runId, sessionId, reportedCostUsd: reported, outcome, durationMs, result: harness === 'claude-code' ? (result && result.result) : result, workflowRun, workflowResult, outcomeReason, files, sessionFiles, ledger, findings, validation };
 if (resultFile) writeResultFile(resultFile, output);
 console.log(JSON.stringify(output, null, 2));
 process.exit(outcome === 'success' ? 0 : 1);

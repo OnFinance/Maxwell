@@ -48,8 +48,11 @@ Pinning status in `.claude/skills/scanner-toolchain/references/toolchain.json`:
   way, or on a live chain, is not permitted.
 
 Never call an analyser binary directly or install one another way; run it through
-`node .claude/scripts/toolchain/scan.mjs` (static scanners) or the sandbox executor. When the executor or a
-pinned tool is unavailable, record a plan-only observation and stop, per AGENTS.md section 11.
+`node .claude/scripts/toolchain/scan.mjs` (static scanners) or the sandbox executor. When the executor is
+unavailable, record a plan-only observation and stop, per AGENTS.md section 11. When only an analyser is
+unavailable (not pinned, or exit 3 for that tool), record it as plan-only in one inconclusive observation and
+review the code it would cover by reading the source (`sourceKind` `agent-analysis`); never present the skipped
+scan itself as a clean result.
 
 ## Vulnerability taxonomy
 

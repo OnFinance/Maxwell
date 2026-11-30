@@ -17,7 +17,8 @@
 // child run gets MAXWELL_EVAL=1, which makes the workflow skip phases that do not change findings (Report).
 // Exit: 0 only when the workflow ran to completion (SARIF written, possibly with no results because the code is clean);
 // 1 when the run is incomplete (budget exhausted, timeout, still running in the background, failed agent, plan-only
-// because the toolchain or executor is missing) or setup failed: the reason is on stderr and no SARIF is written, so
+// because the workflow stopped before analysing: no executor, no repository list; read from run-headless
+// workflowResult.skipped, never from prose) or setup failed: the reason is on stderr and no SARIF is written, so
 // a stopped run can never be read as a clean result; 2 usage.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -447,10 +448,16 @@ function costOf(ws, result) {
   return total;
 }
 
-const PLAN_ONLY = /toolchain or sandbox executor unavailable|could not run|plan-only|no in-scope repositories|did not return a repository list/i;
+// Skip reasons audit-smart-contracts returns when it stopped before analysing any code. Other skip reasons ("No
+// candidate findings produced", "No candidate survived refutation") are real results: the code was analysed.
+const STOPPED_BEFORE_ANALYSIS = /^(toolchain or sandbox executor unavailable|scout did not return a repository list|no in-scope repositories)/i;
+// Fallback when the workflow's return value is unknown: the plan-only observation the Toolchain phase writes.
+const PLAN_ONLY_OBSERVATION = /audit could not run|toolchain or sandbox executor (?:is )?unavailable/i;
 
 // Why the run did not audit the code to the end, or null when it did. An empty result from such a run says nothing
-// about the code, so the caller must not turn it into a SARIF log.
+// about the code, so the caller must not turn it into a SARIF log. The decision rests on the workflow's structured
+// return value (run-headless workflowResult) and the ledger, never on the session's closing prose, which routinely
+// says "could not run" about one analyser or quotes finding titles.
 export function incompleteReason(run, ledgerText = '') {
   if (!run) return 'the run did not start';
   if (run.timedOut) return `stopped after the time limit (${run.timeoutMinutes} minutes) before the workflow finished`;
@@ -461,16 +468,19 @@ export function incompleteReason(run, ledgerText = '') {
   if (w && !(w.launched && w.status === 'completed' && (w.failedAgents || 0) === 0)) {
     return `the workflow did not complete (launched=${w.launched}, status=${w.status === null || w.status === undefined ? 'still running in the background' : w.status}, failedAgents=${w.failedAgents})`;
   }
-  const text = typeof r.result === 'string' ? r.result : JSON.stringify(r.result || '');
-  if (PLAN_ONLY.test(text)) return `plan-only run, nothing was analysed: ${text.slice(0, 300)}`;
+  const wr = r.workflowResult;
+  if (wr && typeof wr === 'object') {
+    const stop = (Array.isArray(wr.skipped) ? wr.skipped : []).map((s) => String((s && s.reason) || '')).find((t) => STOPPED_BEFORE_ANALYSIS.test(t));
+    return stop ? `plan-only run, nothing was analysed: ${stop.slice(0, 300)}` : null;
+  }
+  const records = [];
   for (const line of String(ledgerText || '').split('\n')) {
     if (!line.trim()) continue;
-    let rec; try { rec = JSON.parse(line); } catch { continue; }
-    if (rec && rec.kind === 'observation' && PLAN_ONLY.test(`${rec.title || ''} ${rec.description || ''}`) && /toolchain|executor|analyser|sandbox/i.test(`${rec.title || ''} ${rec.description || ''}`)) {
-      return `plan-only run, nothing was analysed: ${String(rec.title || rec.description).slice(0, 300)}`;
-    }
+    try { records.push(JSON.parse(line)); } catch { /* skip */ }
   }
-  return null;
+  if (records.some((rec) => rec && rec.kind === 'finding')) return null;
+  const obs = records.find((rec) => rec && rec.kind === 'observation' && PLAN_ONLY_OBSERVATION.test(`${rec.title || ''} ${rec.description || ''}`));
+  return obs ? `plan-only run, nothing was analysed: ${String(obs.title || obs.description).slice(0, 300)}` : null;
 }
 
 function parseCli(argv) {

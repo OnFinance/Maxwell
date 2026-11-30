@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ACCOUNT_LIMIT, agentFailures, classifyWorkflowRun, parseLimitReset, workflowStatusFromTranscript } from '../lib/workflow-status.mjs';
+import { ACCOUNT_LIMIT, agentFailures, classifyWorkflowRun, parseLimitReset, workflowReturn, workflowStatusFromTranscript } from '../lib/workflow-status.mjs';
 
 const launch = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Workflow', input: { name: 'probe-iac', args: '{}' } }] } });
 const notif = (status, summary) => JSON.stringify({ type: 'user', message: { content: `<task-notification>\n<task-id>w1</task-id>\n<status>${status}</status>\n<summary>${summary}</summary>\n</task-notification>` } });
@@ -92,4 +92,11 @@ test('harness-reported limits keep their outcome; an account limit after complet
   const limitAfter = { is_error: true, subtype: 'success', total_cost_usd: 4, result: "You've hit your session limit · resets 1:10pm (UTC)" };
   assert.equal(classifyWorkflowRun({ result: limitAfter, wf: wfOf(true, 'completed') }).outcome, 'success');
   assert.equal(classifyWorkflowRun({ result: { is_error: true, subtype: 'error_max_turns' }, wf: wfOf(true, 'completed') }).outcome, 'max-turns');
+});
+
+test('workflowReturn reads the value the workflow script returned from its output file', () => {
+  const ret = { repos: 1, skipped: [{ reason: 'No candidate survived refutation' }] };
+  assert.deepEqual(workflowReturn(JSON.stringify({ summary: 's', agentCount: 2, logs: [], result: ret })), ret);
+  assert.equal(workflowReturn(JSON.stringify({ summary: 's' })), null);
+  assert.equal(workflowReturn('{"truncated'), null);
 });
