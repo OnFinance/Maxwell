@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   BENCH_APP, BENCH_COMPANY, BENCH_REPO, TAXONOMY, categorize, configureExecutor, createWorkspace, findingsToSarif,
-  ledgerFindings, resolveTargetPath, seedCompany,
+  incompleteReason, ledgerFindings, resolveTargetPath, seedCompany,
 } from '../smart-contract-audit/bench.mjs';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'bench-test-'));
@@ -155,4 +155,26 @@ test('the CLI refuses bad arguments with exit 2', () => {
   assert.equal(r.status, 2);
   const r2 = spawnSync(process.execPath, ['.claude/scripts/smart-contract-audit/bench.mjs', '--target', tmpdir(), '--chain', 'bitcoin', '--out', '/tmp/x.sarif'], { encoding: 'utf8' });
   assert.equal(r2.status, 2);
+});
+
+const okRun = (over = {}) => ({ code: 0, timedOut: false, timeoutMinutes: 19, result: { outcome: 'success', outcomeReason: null, result: 'done', workflowRun: { name: 'audit-smart-contracts', launched: true, status: 'completed', failedAgents: 0 }, ...over } });
+
+test('incompleteReason accepts only a workflow that ran to completion', () => {
+  assert.equal(incompleteReason(okRun()), null);
+  assert.equal(incompleteReason(okRun({ workflowRun: null })), null, 'OpenCode runs carry no workflowRun');
+});
+
+test('incompleteReason flags budget, background, failed-agent, timeout and missing-result runs', () => {
+  assert.match(incompleteReason(okRun({ outcome: 'max-budget', outcomeReason: 'the budget of 5 USD was reached' })), /max-budget.*budget/);
+  assert.match(incompleteReason(okRun({ workflowRun: { launched: true, status: null, failedAgents: 0 } })), /still running in the background/);
+  assert.match(incompleteReason(okRun({ workflowRun: { launched: true, status: 'completed', failedAgents: 2 } })), /failedAgents=2/);
+  assert.match(incompleteReason({ code: 1, timedOut: true, timeoutMinutes: 19, result: null }), /time limit/);
+  assert.match(incompleteReason({ code: 1, timedOut: false, result: null }), /without a result/);
+});
+
+test('incompleteReason flags a plan-only run from the result text or the ledger observation', () => {
+  assert.match(incompleteReason(okRun({ result: 'skipped: Toolchain or sandbox executor unavailable: docker missing' })), /plan-only/);
+  const obs = JSON.stringify({ kind: 'observation', title: 'Smart-contract audit could not run: sandbox executor unavailable', description: '' });
+  assert.match(incompleteReason(okRun(), obs + '\n'), /plan-only/);
+  assert.equal(incompleteReason(okRun(), JSON.stringify({ kind: 'observation', title: 'Slither ran clean', description: '' }) + '\n'), null);
 });

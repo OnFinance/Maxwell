@@ -7,7 +7,7 @@
 // Smart-Contract Audit section of summary.md. Static source inspection is read-only; every analyser and
 // exploit run goes through the sandbox executor; no live chain and no funded wallet are ever used.
 // args: { companyId (required), appIds?: string[], chains?: ("evm"|"solana")[] (default both),
-//         dryRun?: boolean, now?: RFC3339 'Z' string, sessionId?: string, runId?: string }
+//         dryRun?: boolean, evalMode?: boolean (benchmark run: skip Report and ledger versioning, which do not change findings), now?: RFC3339 'Z' string, sessionId?: string, runId?: string }
 export const meta = {
   name: 'audit-smart-contracts',
   description: 'Audits EVM and Solana smart contracts: analyser coverage, sandbox exploit reproduction, independent refutation, regulatory mapping and SOC ledger output.',
@@ -35,6 +35,7 @@ const chains = Array.isArray(a.chains) && a.chains.length
   : VALID_CHAINS;
 if (!chains.length) throw new Error('args.chains must be a non-empty subset of ["evm","solana"]');
 const dryRun = a.dryRun === true;
+const evalMode = a.evalMode === true;
 const now = typeof a.now === 'string' ? a.now : null;
 const sessionId = typeof a.sessionId === 'string' ? a.sessionId : null;
 const runId = typeof a.runId === 'string' ? a.runId : null;
@@ -229,8 +230,8 @@ phase('Ledger');
 const ledger = await ask(
   `${scopeNote} You are the soc-ledger-keeper for "${WORKFLOW}". Append the accepted smart-contract findings`
   + ` and any positive/inconclusive observations to company-profile/${companyId}/soc/main.jsonl via`
-  + ` node .claude/scripts/soc/append.mjs, then version the ledger with node .claude/scripts/soc/version.mjs`
-  + `${sessionId ? ` --session ${sessionId}` : ''}${runId ? ` (runId ${runId})` : ''} --workflow ${WORKFLOW}.`
+  + ` node .claude/scripts/soc/append.mjs${evalMode ? '. Do not version the ledger.' : ', then version the ledger with node .claude/scripts/soc/version.mjs'
+    + `${sessionId ? ` --session ${sessionId}` : ''}${runId ? ` (runId ${runId})` : ''} --workflow ${WORKFLOW}.`}`
   + ` EVM findings use source.kind "sarif"; Solana structural findings use "agent-analysis". Each finding`
   + ` carries its regulatoryRef, fingerprint and any exploit evidence. Set location {path, startLine, endLine} from`
   + ` the candidate's path and lines, start the title with the taxonomy class in brackets (e.g. "[reentrancy] ...")`
@@ -243,9 +244,9 @@ if (ledger) {
   result.observations = ledger.observations || 0;
 }
 
-// Phase 8: Refresh the report section.
+// Phase 8: Refresh the report section (skipped in benchmark runs: it does not change findings).
 phase('Report');
-await ask(
+if (!evalMode) await ask(
   `${scopeNote} You are the report-writer for "${WORKFLOW}". Refresh the "Smart-Contract Audit" section of`
   + ` company-profile/${companyId}/summary.md from the ledger: contracts audited, confirmed findings by`
   + ` severity and chain, reproduced exploits and any open mapping gaps (such as a missing MAS catalog).`

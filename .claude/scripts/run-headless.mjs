@@ -60,6 +60,8 @@ let workflowRun = null; let outcomeReason = null;
 // Workflows are deterministic scripts: they cannot read the clock, so the run timestamp is taken once here.
 const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 const workflowArgs = { companyId: company, appIds: apps, envIds: envs, dryRun, now, runId };
+// Benchmark runs (MAXWELL_EVAL=1) tell the workflow to skip phases that do not change findings.
+if (process.env.MAXWELL_EVAL === '1') workflowArgs.evalMode = true;
 // A company with its own catalogs (company-profile/<company>/catalogs/) has them named in args.companyCatalogs, so the
 // workflow's agents use them beside the shared catalogs; for a company without any, args are exactly as before.
 const companyCatalogs = ledgerFile ? companyCatalogArgs(company) : [];
